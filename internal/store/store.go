@@ -41,7 +41,11 @@ func (s *Store) Stats(ctx context.Context) (Stats, error) {
 		select
 			(select count(*) from points_of_interest where is_active),
 			(select count(*) from destinations),
-			(select count(*) from sources),
+			-- Only sources whose evidence is actually live in the graph. A source is
+			-- 'resolved' once its extracted entities/claims have been folded in; the
+			-- other statuses (failed, gated, transcript_fetched) contributed nothing,
+			-- so counting them would inflate the public provenance number (audit 7.1).
+			(select count(*) from sources where status = 'resolved'),
 			(select coalesce(sum(jsonb_array_length(claims)), 0)
 			   from entity_evidence where jsonb_typeof(claims) = 'array')
 	`).Scan(&st.Places, &st.Cities, &st.Sources, &st.Claims)

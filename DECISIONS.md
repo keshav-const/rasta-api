@@ -454,3 +454,21 @@ Format per entry: **Decision → Alternatives → Why → Revisit when**.
   the caller's per-plan `MaxPageSize` after validation.
 - **Revisit when:** we expose a write/search endpoint that needs stricter per-field schemas,
   or want the enum filters validated against the live DB taxonomy rather than a charset shape.
+
+## ADR: /v1/stats counts only resolved sources (audit 7.1) — 2026-12-05
+- **Decision:** the `sources` figure in `/v1/stats` (and the landing page) now counts only
+  `sources` rows with `status = 'resolved'` — the ones whose extracted entities/claims are
+  actually live in the graph — instead of `count(*)` over the whole table.
+- **Why:** `count(*)` also swept in `failed` (e.g. a mid-run LLM-key expiry leaves transcribed
+  episodes with no entities/claims), `gated` (rejected by the travel gate), and
+  `transcript_fetched` (fetched, not yet extracted) rows, which back zero data. That inflated
+  the public provenance number — the one metric the product's "every result cites its sources"
+  pitch rests on. The honest headline is the number of sources whose evidence a caller can
+  actually pull via `/v1/places/{slug}`.
+- **Example:** at the time of the fix the table held 2,180 resolved + 87 failed + 2
+  transcript_fetched + 1 gated = 2,270 rows; the endpoint reported 2,270 and now reports 2,180.
+- **Scope:** this is the endpoint-honesty half of 7.1. The other half — generating a `STATS.md`
+  from `scripts/report_stats.py` so hand-written doc counts stop drifting — is still open.
+- **Revisit when:** we want to surface the pipeline funnel (fetched→extracted→resolved→failed)
+  as its own diagnostic endpoint, which would report the other statuses deliberately, not by
+  accident.
