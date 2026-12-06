@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/keshav-const/rasta-api/internal/httpx"
 	"github.com/keshav-const/rasta-api/internal/store"
@@ -85,6 +86,12 @@ func Middleware(db *store.Store) func(http.Handler) http.Handler {
 					return
 				}
 				plan = planByName(k.Plan)
+				// A one-time (non-recurring) Pro grant lapses when plan_expires_at passes.
+				// We resolve the plan from the DB every request, so there's no cron — an
+				// expired paid key simply falls back to Free from the next call on.
+				if k.PlanExpiresAt != nil && k.PlanExpiresAt.Before(time.Now()) {
+					plan = Plans["free"]
+				}
 				go db.RecordKeyUsage(context.Background(), k.ID) // fire-and-forget: count + last_used_at
 				r = r.WithContext(context.WithValue(r.Context(), keyIDCtxKey, k.ID))
 			}

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -15,6 +16,11 @@ type APIKey struct {
 	Plan       string
 	Prefix     string
 	OwnerEmail *string
+	// PlanExpiresAt bounds a one-time (non-recurring) Pro grant. NULL for recurring
+	// subscriptions and Free keys. The auth layer treats a key whose expiry is in the
+	// past as Free — this is how a one-time purchase lapses with no cron, since the
+	// plan is resolved from the DB on every request.
+	PlanExpiresAt *time.Time
 }
 
 // GetAPIKeyByHash returns the active (non-revoked) key with this sha256 hash, or
@@ -23,10 +29,10 @@ func (s *Store) GetAPIKeyByHash(ctx context.Context, hash string) (*APIKey, erro
 	var k APIKey
 	err := s.pool.QueryRow(ctx, `
 		select id::text, coalesce(name,''), coalesce(plan,'free'),
-		       coalesce(key_prefix,''), owner_email
+		       coalesce(key_prefix,''), owner_email, plan_expires_at
 		from api_keys
 		where key_hash = $1 and revoked_at is null`, hash).Scan(
-		&k.ID, &k.Name, &k.Plan, &k.Prefix, &k.OwnerEmail)
+		&k.ID, &k.Name, &k.Plan, &k.Prefix, &k.OwnerEmail, &k.PlanExpiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

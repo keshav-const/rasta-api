@@ -472,3 +472,19 @@ Format per entry: **Decision → Alternatives → Why → Revisit when**.
 - **Revisit when:** we want to surface the pipeline funnel (fetched→extracted→resolved→failed)
   as its own diagnostic endpoint, which would report the other statuses deliberately, not by
   accident.
+
+## ADR: one-time (non-recurring) Pro grants expire via plan_expires_at — 2026-12-06
+- **Decision:** `api_keys` gains a nullable `plan_expires_at`. The auth middleware, which
+  already resolves the plan from the DB on every request, treats a key whose
+  `plan_expires_at` is in the past as **Free** (`internal/auth` + `internal/store/keys.go`).
+- **Why:** the web portal now offers a *true one-time* Pro purchase (a single Razorpay
+  Order, any card, no e-mandate) alongside the recurring subscription. A one-time grant
+  must lapse after a fixed window. Because the Go API reads the plan per-request, a single
+  expiry check there reverts the key the instant it lapses — **no cron, no scheduled job,
+  no sweeper** to run or monitor. Recurring subscriptions leave `plan_expires_at` NULL
+  (their lifetime is governed by `subscription.*` webhook events, not a date).
+- **Enforcement point:** the Go API is the single source of truth for what's enforced, so
+  the check lives here, not in the web layer. The web portal computes the *effective* plan
+  (subscription OR unexpired one-time payment) only for display + for stamping new keys.
+- **Revisit when:** we want a grace period, proration, or to notify before expiry — all of
+  which would read the same column, so the data model already supports them.
