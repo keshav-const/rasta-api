@@ -78,18 +78,26 @@ type Trust struct {
 // just doesn't move the score. (A separate, type-aware "freshness" signal for
 // volatile places — restaurants that may have closed — can come later.)
 // The weights live here (not in the DB) so they're one testable place to tune.
-func computeTrust(sources, platforms int, latest *time.Time) Trust {
+// trustScore is the single source of truth for the corroboration score: 0.70*breadth +
+// 0.30*diversity, clamped to [0,1]. The `sort=trust` SQL ORDER BY in Places() mirrors this
+// expression EXACTLY (least/greatest on ev.src/ev.plats), so the list order matches the
+// score shown on each card (audit P1.4). Change both together.
+func trustScore(sources, platforms int) float64 {
 	breadth := math.Min(float64(sources), 4) / 4
 	// 1 platform -> 0, 3+ -> 1. The max(…,0) guards platforms==0 (an entity with no
 	// evidence), which would otherwise make diversity negative and drag the score below
 	// zero. Score is clamped to [0,1] too, so it can never go negative.
 	diversity := math.Min(math.Max(float64(platforms-1), 0), 2) / 2
+	return clamp01(0.70*breadth + 0.30*diversity)
+}
+
+func computeTrust(sources, platforms int, latest *time.Time) Trust {
 	var latestStr *string
 	if latest != nil {
 		s := latest.Format("2006-01-02")
 		latestStr = &s
 	}
-	score := clamp01(0.70*breadth + 0.30*diversity)
+	score := trustScore(sources, platforms)
 	return Trust{
 		Sources:      sources,
 		Platforms:    platforms,
@@ -372,8 +380,11 @@ func (s *Store) ListPlaces(ctx context.Context, p PlacesParams) ([]Place, string
 	case p.HasNear:
 		orderBy = "distance_km asc nulls last, poi.id desc"
 	case p.Sort == "trust":
-		orderBy = "ev.plats desc nulls last, ev.src desc nulls last, " +
-			"coalesce(poi.recommendation_score,0) desc, poi.id desc"
+		// Order by the SAME expression as the displayed trust.score (computeTrust:
+		// 0.70*breadth + 0.30*diversity), so the list order matches the score shown on each
+		// card (audit P1.4) — not a separate plats-then-src proxy. Deterministic id tie-break.
+		orderBy = "(0.70 * least(coalesce(ev.src,0), 4)/4.0 + " +
+			"0.30 * least(greatest(coalesce(ev.plats,0) - 1, 0), 2)/2.0) desc, poi.id desc"
 	case p.Sort == "freshness":
 		orderBy = "ev.latest desc nulls last, coalesce(poi.recommendation_score,0) desc, poi.id desc"
 	case qPos > 0:

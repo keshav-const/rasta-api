@@ -2,19 +2,21 @@
 
 [![ci](https://github.com/keshav-const/rasta-api/actions/workflows/ci.yml/badge.svg)](https://github.com/keshav-const/rasta-api/actions/workflows/ci.yml)
 
-A **provenance-first cultural data API for India.** 8,100+ creator-verified places
-*and* living traditions (crafts, festivals, cuisines, folk sports, dance & folk theatre),
-where **every claim cites its source** — queryable by humans and by AI agents. ~1,800 of
-those entities are non-place cultural traditions; physical places are ~93% geocoded for
-map/radius queries.
+A **provenance-first cultural data API for India.** Source-attributed places *and* living
+traditions (crafts, festivals, cuisines, folk sports, dance & folk theatre), where **every
+claim cites the independent sources behind it** — queryable by humans and by AI agents.
+Physical places are ~93% geocoded for map/radius queries. (Live counts: `/v1/stats` and
+[`STATS.md`](../ts/STATS.md); the graph includes non-place cultural traditions.)
 
-The Go service over Rasta's verified knowledge graph. Read-only in M1; auth, plans,
+The Go service over Rasta's sourced knowledge graph. Read-only in M1; auth, plans,
 rate-limiting and billing land in later milestones (see [`POSITIONING.md`](./POSITIONING.md)).
 
 > **Why it's not generic:** the differentiator isn't "a REST API in Go" — it's a unique,
-> sourced dataset served with two signals no stock travel API offers: **trust**
-> (how well-corroborated a fact is) and **freshness** (how current it is), plus geo +
-> fuzzy search. See [`POSITIONING.md`](./POSITIONING.md) and [`DECISIONS.md`](./DECISIONS.md).
+> sourced dataset served with two signals no stock travel API offers: **corroboration**
+> (`trust` — how many independent sources, across how many platforms, attribute a fact; a
+> coverage signal, not independently-verified truth) and **recency** (`freshness` — the date
+> of its most recent source), plus geo + fuzzy search. See [`POSITIONING.md`](./POSITIONING.md)
+> and [`DECISIONS.md`](./DECISIONS.md).
 
 ---
 
@@ -154,11 +156,13 @@ With `?type=<t>`: entities of that type (same filters/paging as `/v1/places`).
 
 ## The two signals
 
-**Trust** — how well-corroborated (time-independent): `0.70·breadth` (distinct sources,
-caps at 4) + `0.30·diversity` (distinct platforms). Exposed as
-`trust: {sources, platforms, latest_source, score}`. See DECISIONS ADR-007.
+**Trust** (corroboration) — how well **source-corroborated**, i.e. source coverage, not
+independently-verified truth (time-independent): `0.70·breadth` (distinct sources, caps at 4)
++ `0.30·diversity` (distinct platforms). Exposed as `trust: {sources, platforms,
+latest_source, score}`; `sort=trust` orders by this same score. See DECISIONS ADR-007.
 
-**Freshness** — how current (time-dependent), **only for things that change**: `null`
+**Freshness** (recency) — the recency of the most recent source (time-dependent), **only for
+things that change**: `null`
 for enduring types (art forms, festivals, sports…); for physical places it decays with
 the newest source's age — fast for volatile categories (restaurants/hotels), slow for
 semi-stable (monuments/parks). Exposed as `freshness: {latest_source, age_days, score,

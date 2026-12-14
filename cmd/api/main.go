@@ -5,7 +5,7 @@
 //
 // @title           Khoj API
 // @version         1.0
-// @description     A **provenance-first cultural data API for India** — thousands of creator-verified places and living traditions where every claim cites its source.
+// @description     A **provenance-first cultural data API for India** — thousands of source-attributed places and living traditions where every claim cites the independent sources behind it.
 // @description
 // @description     ## Authentication
 // @description     Send your key as the `X-API-Key` header. You can also call the API **without a key** (anonymous tier) to try it — anonymous requests are tightly rate-limited. Get a key at the developer portal.
@@ -21,8 +21,8 @@
 // @description     | free | 60 | 5,000 | 100 | — |
 // @description     | pro | 600 | 100,000 | 100 | ✓ |
 // @description
-// @description     ## Trust & freshness — the two signals that make Khoj different
-// @description     Each entity carries a **`trust`** object (how well-corroborated: distinct sources × platform diversity, score 0–1) and, where applicable, a **`freshness`** object (how current: `fresh`/`aging`/`stale`, or `null` for enduring traditions). Filter on them with `min_sources`, `min_platforms`, `fresh_only`, and sort with `sort=trust|freshness`.
+// @description     ## Corroboration & recency — the two signals that make Khoj different
+// @description     Each entity carries a **`trust`** object — a **corroboration** signal: how many distinct sources, across how many platforms, attribute the entity (score 0–1 from source breadth × platform diversity; it measures source coverage, not independently-verified truth) — and, where applicable, a **`freshness`** object: the recency of its most recent source (`fresh`/`aging`/`stale`, or `null` for enduring traditions — not a live re-check). Filter with `min_sources`, `min_platforms`, `fresh_only`; `sort=trust` orders by that same corroboration score, `sort=freshness` by most-recent-source date.
 // @description
 // @description     ## Pagination
 // @description     Default ordering supports **keyset pagination**: pass the `next_cursor` from a response's `meta` back as `cursor=` for the next page.
