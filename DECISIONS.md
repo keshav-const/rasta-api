@@ -488,3 +488,21 @@ Format per entry: **Decision → Alternatives → Why → Revisit when**.
   (subscription OR unexpired one-time payment) only for display + for stamping new keys.
 - **Revisit when:** we want a grace period, proration, or to notify before expiry — all of
   which would read the same column, so the data model already supports them.
+
+## ADR: observability — structured JSON logs + /metrics, no external APM — 2026-12-14
+- **Decision:** replace chi's human-text `middleware.Logger` with `internal/obs.Logger`,
+  which emits one structured JSON line per request (`request_id`, `method`, `path`,
+  `status`, `bytes`, `duration_ms`, `ip`, `plan`, `ua`), echoes `X-Request-Id`, and feeds
+  an in-process latency recorder exposed at `GET /metrics` (count, p50/p95/p99, status
+  classes). Request IDs come from the existing `middleware.RequestID`; `plan` is read from
+  the `X-Plan` header the auth middleware already sets. Resolves audit 3.6.
+- **Why:** the API ran on chi's text logger — unparseable, no latency percentiles, no way
+  to answer "what's our p95?" without a log pipeline. JSON-to-stdout is what Render and most
+  log shippers ingest for free, and an always-on `/metrics` snapshot gives p95 without
+  standing up Prometheus. The recorder is a fixed-size ring (4096 samples) + cumulative
+  counters, so it is O(window·log) per scrape and allocation-free per request — no memory
+  growth, no scrape endpoint to secure (it exposes timing, never data).
+- **Scope:** per-request access logging + latency. Lifecycle logs (startup/shutdown) stay on
+  std `log`. Covered by `internal/obs/obs_test.go` (percentiles, window bound, header echo).
+- **Revisit when:** we want per-route breakdowns, histograms in Prometheus text format, or
+  trace propagation — all of which can extend `Metrics`/`Logger` without changing callers.

@@ -98,6 +98,12 @@ Hot `GET`s are cached in Redis for 60s and served with a strong **`ETag`** — r
 ### `GET /healthz`
 Liveness + DB reachability.
 
+### `GET /metrics`
+Operational latency snapshot: `requests_total`, a rolling window's `p50/p95/p99/max`
+latency (ms), and a 2xx/3xx/4xx/5xx status breakdown. Unauthenticated (exposes timing,
+no data). Every request also emits a structured JSON access log line (`request_id`,
+`status`, `duration_ms`, `plan`) and echoes `X-Request-Id`.
+
 ### `GET /v1/stats`
 Headline counts: places, cities, sources, claims.
 
