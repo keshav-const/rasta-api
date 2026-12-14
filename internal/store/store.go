@@ -281,9 +281,12 @@ func (s *Store) ListPlaces(ctx context.Context, p PlacesParams) ([]Place, string
 		args = append(args, p.Q)
 		qPos = len(args)
 		// Hybrid: substring match OR trigram-similar (typo-tolerant). After fmt, '%%'
-		// is a literal % and '%% $' is the pg_trgm similarity operator.
+		// is a literal % and '%% $' is the pg_trgm similarity operator. Both sides are
+		// lower()ed for the trigram compare because pg_trgm is case-SENSITIVE — without
+		// it, "NANITAL" and "Nainital" produce different trigrams and match far fewer rows.
+		// (ILIKE is already case-insensitive.) The lower(name) gin_trgm_ops index keeps it fast.
 		where = append(where, fmt.Sprintf(
-			"(poi.name ILIKE '%%' || $%d || '%%' OR poi.name %% $%d)", qPos, qPos))
+			"(poi.name ILIKE '%%' || $%d || '%%' OR lower(poi.name) %% lower($%d))", qPos, qPos))
 	}
 	if p.MaxSourceAge > 0 {
 		// Enduring types always pass (they can't go stale); everything else passes
@@ -363,7 +366,7 @@ func (s *Store) ListPlaces(ctx context.Context, p PlacesParams) ([]Place, string
 		orderBy = "ev.latest desc nulls last, coalesce(poi.recommendation_score,0) desc, poi.id desc"
 	case qPos > 0:
 		orderBy = fmt.Sprintf(
-			"similarity(poi.name, $%d) desc, coalesce(poi.recommendation_score,0) desc, poi.id desc", qPos)
+			"similarity(lower(poi.name), lower($%d)) desc, coalesce(poi.recommendation_score,0) desc, poi.id desc", qPos)
 	}
 
 	// With a cursor the WHERE already excludes seen rows, so offset is 0.
