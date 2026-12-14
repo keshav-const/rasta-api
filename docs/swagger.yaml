@@ -248,10 +248,17 @@ paths:
       description: 'The product''s moat: returns the entity plus every source backing
         it (platform, title, url, creator, date), each with its stance and raw claims.'
       parameters:
-      - description: entity slug
+      - description: entity slug (unique per destination), or the global entity UUID
+          for an unambiguous lookup
         in: path
         name: slug
         required: true
+        type: string
+      - description: destination slug to disambiguate a slug shared across cities;
+          when omitted and the slug collides, meta.ambiguous + meta.candidates are
+          returned
+        in: query
+        name: city
         type: string
       produces:
       - application/json

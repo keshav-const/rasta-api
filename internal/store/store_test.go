@@ -1,6 +1,7 @@
 package store
 
 import (
+	"math"
 	"testing"
 	"time"
 )
@@ -58,12 +59,21 @@ func TestComputeFreshnessVolatile(t *testing.T) {
 }
 
 func TestCursorRoundTrip(t *testing.T) {
-	tok := encodeCursor(0.5639, "abc-123")
+	// Real cursor ids are poi UUIDs; decodeCursor validates that (audit P1.5).
+	const uid = "11111111-2222-3333-4444-555555555555"
+	tok := encodeCursor(0.5639, uid)
 	s, id, ok := decodeCursor(tok)
-	if !ok || id != "abc-123" || s != 0.5639 {
+	if !ok || id != uid || s != 0.5639 {
 		t.Errorf("round trip failed: score=%v id=%q ok=%v", s, id, ok)
 	}
 	if _, _, ok := decodeCursor("!!!not-base64!!!"); ok {
 		t.Error("garbage cursor should not decode")
+	}
+	// A syntactically valid token whose id is NOT a uuid must be rejected (never reach PG).
+	if _, _, ok := decodeCursor(encodeCursor(0.5, "'; drop table--")); ok {
+		t.Error("non-uuid cursor id should not decode")
+	}
+	if _, _, ok := decodeCursor(encodeCursor(math.Inf(1), uid)); ok {
+		t.Error("non-finite score should not decode")
 	}
 }

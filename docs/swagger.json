@@ -317,10 +317,16 @@
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "entity slug",
+                        "description": "entity slug (unique per destination), or the global entity UUID for an unambiguous lookup",
                         "name": "slug",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "destination slug to disambiguate a slug shared across cities; when omitted and the slug collides, meta.ambiguous + meta.candidates are returned",
+                        "name": "city",
+                        "in": "query"
                     }
                 ],
                 "responses": {

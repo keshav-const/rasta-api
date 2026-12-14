@@ -38,6 +38,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -250,7 +251,10 @@ func (a *api) listPlaces(w http.ResponseWriter, req *http.Request) {
 		Limit:        limit,
 		Offset:       offset,
 	}
-	applyGeo(q, &params) // near=/radius_km=/bbox=
+	if err := applyGeo(q, &params); err != nil { // near=/radius_km=/bbox=
+		httpx.Error(w, http.StatusBadRequest, "invalid_parameter", err.Error())
+		return
+	}
 	places, next, err := a.db.ListPlaces(req.Context(), params)
 	if err != nil {
 		log.Printf("places: %v", err)
@@ -269,15 +273,20 @@ func (a *api) listPlaces(w http.ResponseWriter, req *http.Request) {
 // @Description  The product's moat: returns the entity plus every source backing it (platform, title, url, creator, date), each with its stance and raw claims.
 // @Tags         places
 // @Produce      json
-// @Param        slug path string true "entity slug"
+// @Param        slug path  string true  "entity slug (unique per destination), or the global entity UUID for an unambiguous lookup"
+// @Param        city query string false "destination slug to disambiguate a slug shared across cities; when omitted and the slug collides, meta.ambiguous + meta.candidates are returned"
 // @Success      200 {object} httpx.Envelope
 // @Failure      404 {object} httpx.Envelope
 // @Router       /v1/places/{slug} [get]
 func (a *api) getPlace(w http.ResponseWriter, req *http.Request) {
 	slug := chi.URLParam(req, "slug")
-	place, err := a.db.GetPlace(req.Context(), slug)
+	// A slug is unique only per destination, so `?city=<slug>` (or passing the global poi
+	// UUID as the path param) disambiguates a collision — otherwise we return the best match
+	// and flag the collision below (audit P0.3).
+	city := strings.TrimSpace(req.URL.Query().Get("city"))
+	place, err := a.db.GetPlace(req.Context(), slug, city)
 	if err != nil {
-		log.Printf("place %q: %v", slug, err)
+		log.Printf("place %q (city=%q): %v", slug, city, err)
 		httpx.Error(w, http.StatusInternalServerError, "internal", "could not load place")
 		return
 	}
@@ -304,8 +313,24 @@ func (a *api) getPlace(w http.ResponseWriter, req *http.Request) {
 		"evidence_count": len(place.Evidence),
 		"full_evidence":  plan.FullEvidence, // false -> claims are the top-source teaser only
 	}
+	// If the caller used a bare slug (no city, not a UUID) and it collides across
+	// destinations, say so explicitly and list the alternatives so they can re-request
+	// with ?city=<slug> — rather than silently returning a possibly-wrong entity (P0.3).
+	if city == "" && !uuidLike(slug) {
+		if cands, cerr := a.db.PlaceSlugCandidates(req.Context(), slug); cerr == nil && len(cands) > 1 {
+			meta["ambiguous"] = true
+			meta["resolved_city"] = place.City
+			meta["candidates"] = cands
+		}
+	}
 	httpx.JSON(w, http.StatusOK, place, meta)
 }
+
+// uuidLike reports whether a path value is a canonical UUID (a globally-unique poi id),
+// in which case GetPlace resolves it directly and no slug-collision check is needed.
+var uuidLikeRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+func uuidLike(s string) bool { return uuidLikeRe.MatchString(s) }
 
 // listCities godoc
 // @Summary      Destinations with live entity counts
@@ -493,38 +518,73 @@ func maxSourceAge(q url.Values) int {
 // applyGeo parses the geo query params onto p. near="lat,lng" (+ optional
 // radius_km) enables radius search; bbox="minLng,minLat,maxLng,maxLat" filters to
 // a map viewport. Malformed values are ignored (the filter just doesn't apply).
-func applyGeo(q url.Values, p *store.PlacesParams) {
-	if n := q.Get("near"); n != "" {
-		parts := strings.Split(n, ",")
-		if len(parts) == 2 {
-			lat, e1 := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
-			lng, e2 := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
-			if e1 == nil && e2 == nil {
-				p.HasNear, p.NearLat, p.NearLng = true, lat, lng
-				if r, err := strconv.ParseFloat(q.Get("radius_km"), 64); err == nil {
-					p.RadiusKm = r
-				}
+// geoFloat parses a finite coordinate within [lo, hi]; returns an error otherwise so a
+// malformed geo filter is a 400, never a silently-ignored (unfiltered) 200 (audit P1.5).
+func geoFloat(s string, lo, hi float64, name string) (float64, error) {
+	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, fmt.Errorf("%s must be a number", name)
+	}
+	if v < lo || v > hi {
+		return 0, fmt.Errorf("%s out of range [%g, %g]", name, lo, hi)
+	}
+	return v, nil
+}
+
+// applyGeo parses near=/radius_km=/bbox= into params, validating them. A malformed or
+// out-of-range value — or both near= and bbox= at once — is an error (400), rather than
+// being dropped so the query silently broadens to the whole dataset.
+func applyGeo(q url.Values, p *store.PlacesParams) error {
+	near, bbox := q.Get("near"), q.Get("bbox")
+	if near != "" && bbox != "" {
+		return fmt.Errorf("use either near or bbox, not both")
+	}
+
+	if near != "" {
+		parts := strings.Split(near, ",")
+		if len(parts) != 2 {
+			return fmt.Errorf("near must be \"lat,lng\"")
+		}
+		lat, err := geoFloat(parts[0], -90, 90, "near latitude")
+		if err != nil {
+			return err
+		}
+		lng, err := geoFloat(parts[1], -180, 180, "near longitude")
+		if err != nil {
+			return err
+		}
+		p.HasNear, p.NearLat, p.NearLng = true, lat, lng
+		if rs := q.Get("radius_km"); rs != "" {
+			r, err := strconv.ParseFloat(strings.TrimSpace(rs), 64)
+			if err != nil || math.IsNaN(r) || math.IsInf(r, 0) || r <= 0 || r > 20000 {
+				return fmt.Errorf("radius_km must be a number in (0, 20000]")
 			}
+			p.RadiusKm = r
 		}
 	}
-	if b := q.Get("bbox"); b != "" {
-		parts := strings.Split(b, ",")
-		if len(parts) == 4 {
-			var f [4]float64
-			ok := true
-			for i, s := range parts {
-				v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
-				if err != nil {
-					ok = false
-					break
-				}
-				f[i] = v
-			}
-			if ok {
-				p.HasBBox, p.BBox = true, f
-			}
+
+	if bbox != "" {
+		parts := strings.Split(bbox, ",")
+		if len(parts) != 4 {
+			return fmt.Errorf("bbox must be \"minLng,minLat,maxLng,maxLat\"")
 		}
+		var f [4]float64
+		// order: minLng, minLat, maxLng, maxLat
+		ranges := [4][2]float64{{-180, 180}, {-90, 90}, {-180, 180}, {-90, 90}}
+		names := [4]string{"bbox minLng", "bbox minLat", "bbox maxLng", "bbox maxLat"}
+		for i, s := range parts {
+			v, err := geoFloat(s, ranges[i][0], ranges[i][1], names[i])
+			if err != nil {
+				return err
+			}
+			f[i] = v
+		}
+		if f[0] > f[2] || f[1] > f[3] {
+			return fmt.Errorf("bbox min must be <= max (minLng<=maxLng, minLat<=maxLat)")
+		}
+		p.HasBBox, p.BBox = true, f
 	}
+	return nil
 }
 
 // Input-validation limits for the read endpoints. These are defense-in-depth and

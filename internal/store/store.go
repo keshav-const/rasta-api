@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -237,7 +238,12 @@ func decodeCursor(tok string) (score float64, id string, ok bool) {
 		return 0, "", false
 	}
 	score, err = strconv.ParseFloat(parts[0], 64)
-	if err != nil {
+	if err != nil || math.IsInf(score, 0) || math.IsNaN(score) {
+		return 0, "", false
+	}
+	// The id half is compared against poi.id (uuid). A malformed id would otherwise reach
+	// Postgres and 500; reject it here so a junk cursor just falls back to the first page.
+	if !uuidRe.MatchString(parts[1]) {
 		return 0, "", false
 	}
 	return score, parts[1], true
@@ -479,25 +485,78 @@ type PlaceDetail struct {
 	Evidence []Evidence `json:"evidence"`
 }
 
-// GetPlace returns one active place by slug together with all of its evidence,
-// or (nil, nil) when no active place has that slug — the handler turns that into
-// a 404. Slugs are unique per destination, not globally (see the init schema's
-// `unique(destination_id, slug)`), so if two cities happen to share a slug we
-// return the highest-scored one. Two short queries, each over one pooled
-// connection: the place row, then its evidence rows — we never hold a connection
-// across other work.
-func (s *Store) GetPlace(ctx context.Context, slug string) (*PlaceDetail, error) {
-	var d PlaceDetail
-	var id string // POI uuid, needed for the evidence query
-	err := s.pool.QueryRow(ctx, `
+const placeSelectCols = `
 		select poi.id, poi.slug, poi.name, poi.entity_type, poi.poi_category,
 		       dd.slug, dd.country, poi.lat, poi.lng,
 		       poi.frequency_count, coalesce(poi.recommendation_score, 0)
 		from points_of_interest poi
+		join destinations dd on dd.id = poi.destination_id`
+
+var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// PlaceRef is a lightweight pointer to a canonical entity — used to disambiguate a
+// slug that collides across destinations.
+type PlaceRef struct {
+	City string `json:"city"`
+	Slug string `json:"slug"`
+	Name string `json:"name"`
+}
+
+// PlaceSlugCandidates lists every active entity sharing a slug, best-scored first. The
+// handler uses it to tell a caller a bare slug was ambiguous (slugs are unique only per
+// destination) so they can re-request with ?city=.
+func (s *Store) PlaceSlugCandidates(ctx context.Context, slug string) ([]PlaceRef, error) {
+	rows, err := s.pool.Query(ctx, `
+		select dd.slug, poi.slug, poi.name
+		from points_of_interest poi
 		join destinations dd on dd.id = poi.destination_id
 		where poi.is_active and poi.slug = $1
-		order by poi.recommendation_score desc nulls last, poi.id
-		limit 1`, slug).Scan(
+		order by coalesce(poi.recommendation_score, 0) desc nulls last, poi.id`, slug)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]PlaceRef, 0)
+	for rows.Next() {
+		var r PlaceRef
+		if err := rows.Scan(&r.City, &r.Slug, &r.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// GetPlace returns one active place together with all of its evidence, or (nil, nil) when
+// none matches — the handler turns that into a 404.
+//
+// Slugs are unique only per destination (init schema `unique(destination_id, slug)`), so a
+// bare slug CAN collide across cities (audit P0.3). Resolution:
+//   - `key` is a UUID      -> look up by the globally-unique poi id (stable, unambiguous);
+//   - `city` is given      -> look up by (destination slug, poi slug) — exact, unambiguous;
+//   - otherwise            -> best-scored match for the slug (legacy behaviour), and the
+//     handler flags the collision via PlaceSlugCandidates.
+//
+// Two short queries, each over one pooled connection: the place row, then its evidence.
+func (s *Store) GetPlace(ctx context.Context, key, city string) (*PlaceDetail, error) {
+	var d PlaceDetail
+	var id string // POI uuid, needed for the evidence query
+
+	var row pgx.Row
+	switch {
+	case uuidRe.MatchString(key):
+		row = s.pool.QueryRow(ctx, placeSelectCols+`
+			where poi.is_active and poi.id = $1 limit 1`, key)
+	case city != "":
+		row = s.pool.QueryRow(ctx, placeSelectCols+`
+			where poi.is_active and poi.slug = $1 and dd.slug = $2 limit 1`, key, city)
+	default:
+		row = s.pool.QueryRow(ctx, placeSelectCols+`
+			where poi.is_active and poi.slug = $1
+			order by poi.recommendation_score desc nulls last, poi.id limit 1`, key)
+	}
+
+	err := row.Scan(
 		&id, &d.Slug, &d.Name, &d.EntityType, &d.Category,
 		&d.City, &d.Country, &d.Lat, &d.Lng, &d.Sources, &d.Score,
 	)
