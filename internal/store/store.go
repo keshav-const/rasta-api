@@ -285,11 +285,13 @@ func (s *Store) ListPlaces(ctx context.Context, p PlacesParams) ([]Place, string
 		// similarity, because names are often multi-word ("Naini Lake, Nainital"): a short
 		// typo'd query ("nanital") scores low against the whole string but high against the
 		// matching word, so this returns the full set where whole-string '%' dropped the
-		// longer-named rows. Explicit 0.4 threshold (not the '<%' operator) so it's controllable
-		// here rather than depending on a per-connection GUC. Both sides lower()ed because
+		// longer-named rows. Explicit 0.5 threshold (not the '<%' operator) so it's controllable
+		// here; 0.5 sits above prefix collisions ("haldwani" vs "haldiram's" ~0.44, a false
+		// positive) and below genuine typos ("nanital" vs "nainital" ~0.75). Exact/substring
+		// queries still match via ILIKE regardless. Both sides lower()ed because
 		// pg_trgm is case-SENSITIVE (ILIKE already isn't). '%%' is a literal % after fmt.
 		where = append(where, fmt.Sprintf(
-			"(poi.name ILIKE '%%' || $%d || '%%' OR word_similarity(lower($%d), lower(poi.name)) >= 0.4)",
+			"(poi.name ILIKE '%%' || $%d || '%%' OR word_similarity(lower($%d), lower(poi.name)) >= 0.5)",
 			qPos, qPos))
 	}
 	if p.MaxSourceAge > 0 {
