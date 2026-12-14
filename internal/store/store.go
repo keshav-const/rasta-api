@@ -280,13 +280,17 @@ func (s *Store) ListPlaces(ctx context.Context, p PlacesParams) ([]Place, string
 	if p.Q != "" {
 		args = append(args, p.Q)
 		qPos = len(args)
-		// Hybrid: substring match OR trigram-similar (typo-tolerant). After fmt, '%%'
-		// is a literal % and '%% $' is the pg_trgm similarity operator. Both sides are
-		// lower()ed for the trigram compare because pg_trgm is case-SENSITIVE — without
-		// it, "NANITAL" and "Nainital" produce different trigrams and match far fewer rows.
-		// (ILIKE is already case-insensitive.) The lower(name) gin_trgm_ops index keeps it fast.
+		// Hybrid typo-tolerant match: case-insensitive substring (ILIKE) OR WORD similarity.
+		// We use word_similarity (query vs the closest WORD in the name), not whole-string
+		// similarity, because names are often multi-word ("Naini Lake, Nainital"): a short
+		// typo'd query ("nanital") scores low against the whole string but high against the
+		// matching word, so this returns the full set where whole-string '%' dropped the
+		// longer-named rows. Explicit 0.4 threshold (not the '<%' operator) so it's controllable
+		// here rather than depending on a per-connection GUC. Both sides lower()ed because
+		// pg_trgm is case-SENSITIVE (ILIKE already isn't). '%%' is a literal % after fmt.
 		where = append(where, fmt.Sprintf(
-			"(poi.name ILIKE '%%' || $%d || '%%' OR lower(poi.name) %% lower($%d))", qPos, qPos))
+			"(poi.name ILIKE '%%' || $%d || '%%' OR word_similarity(lower($%d), lower(poi.name)) >= 0.4)",
+			qPos, qPos))
 	}
 	if p.MaxSourceAge > 0 {
 		// Enduring types always pass (they can't go stale); everything else passes
@@ -366,7 +370,7 @@ func (s *Store) ListPlaces(ctx context.Context, p PlacesParams) ([]Place, string
 		orderBy = "ev.latest desc nulls last, coalesce(poi.recommendation_score,0) desc, poi.id desc"
 	case qPos > 0:
 		orderBy = fmt.Sprintf(
-			"similarity(lower(poi.name), lower($%d)) desc, coalesce(poi.recommendation_score,0) desc, poi.id desc", qPos)
+			"word_similarity(lower($%d), lower(poi.name)) desc, coalesce(poi.recommendation_score,0) desc, poi.id desc", qPos)
 	}
 
 	// With a cursor the WHERE already excludes seen rows, so offset is 0.
