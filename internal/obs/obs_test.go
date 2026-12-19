@@ -11,10 +11,10 @@ func TestMetricsSnapshotPercentiles(t *testing.T) {
 	m := NewMetrics()
 	// 1..100 ms, plus one 4xx and one 5xx to exercise the class counters.
 	for i := 1; i <= 100; i++ {
-		m.record(200, float64(i))
+		m.record("", 200, float64(i))
 	}
-	m.record(404, 5)
-	m.record(503, 5)
+	m.record("", 404, 5)
+	m.record("", 503, 5)
 
 	snap := m.Snapshot()
 	if got := snap["requests_total"].(uint64); got != 102 {
@@ -37,10 +37,31 @@ func TestMetricsSnapshotPercentiles(t *testing.T) {
 	}
 }
 
+func TestMetricsPerRouteBreakdown(t *testing.T) {
+	m := NewMetrics()
+	m.record("GET /v1/places", 200, 10)
+	m.record("GET /v1/places", 200, 30) // avg 20
+	m.record("GET /v1/places/{slug}", 500, 5)
+	m.record("", 404, 1) // unmatched path -> must NOT create a route bucket
+
+	routes := m.Snapshot()["routes"].(map[string]map[string]any)
+	if _, ok := routes[""]; ok {
+		t.Error("empty route key should not be recorded (keeps 404 cardinality bounded)")
+	}
+	list := routes["GET /v1/places"]
+	if list["count"].(uint64) != 2 || list["avg_ms"].(float64) != 20 {
+		t.Errorf("GET /v1/places rollup wrong: %+v", list)
+	}
+	detail := routes["GET /v1/places/{slug}"]
+	if detail["server_err"].(uint64) != 1 {
+		t.Errorf("expected 1 server error on detail route, got %+v", detail)
+	}
+}
+
 func TestMetricsWindowBounded(t *testing.T) {
 	m := NewMetrics()
 	for i := 0; i < windowCap*3; i++ {
-		m.record(200, 1)
+		m.record("", 200, 1)
 	}
 	snap := m.Snapshot()
 	if snap["window"].(int) != windowCap {
