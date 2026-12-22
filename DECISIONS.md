@@ -524,3 +524,7 @@ Format per entry: **Decision → Alternatives → Why → Revisit when**.
 - **Revisit when:** customers ask for aggregate stats or bulk geo export — then promote the
   same queries to API endpoints (e.g. `/v1/stats/provenance`, a tiled `/v1/geo`) and point the
   site at them.
+- **Addendum (2026-12-22):** the `/map` state choropleth follows the same pattern
+  (`scripts/export_state_coverage.py` → `web/data/state-coverage.json`). States are derived by
+  point-in-polygon against DataMeet's CC BY 4.0 polygons because the graph stores no state;
+  if a state/region field is ever added to destinations, compute this from it instead.
