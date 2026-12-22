@@ -506,3 +506,21 @@ Format per entry: **Decision → Alternatives → Why → Revisit when**.
   std `log`. Covered by `internal/obs/obs_test.go` (percentiles, window bound, header echo).
 - **Revisit when:** we want per-route breakdowns, histograms in Prometheus text format, or
   trace propagation — all of which can extend `Metrics`/`Logger` without changing callers.
+
+## ADR: graph-wide site views read build-time snapshots — 2026-12-22
+- **Decision:** the consumer site's two *graph-wide* views — the India density map
+  (`/map`, homepage "Atlas") and the provenance charts (`/provenance`) — read static JSON
+  snapshots written by the pipeline at consolidation time (`scripts/export_map_points.py` →
+  `web/public/data/poi-points.json`; `scripts/export_provenance.py` →
+  `web/data/provenance.json`), not the API. Every *per-entity* page still fetches live from
+  the API. Both snapshots carry `generated_at` and are refreshed after every data wave.
+- **Why:** these views need the whole graph at once. `/v1/places` hard-caps at 100 rows/page,
+  so the map would cost 120+ requests per view (and grows with every wave); `/v1/stats`
+  exposes four totals, not the breakdowns the charts need. Adding bulk/aggregate endpoints
+  would widen the public API surface (and its rate-limit and caching story) for what are
+  summaries of data that only changes when a wave lands.
+- **Cost:** the site no longer dogfoods the API for these two views, and a snapshot can lag
+  the live graph between waves (shown on the page via `generated_at`).
+- **Revisit when:** customers ask for aggregate stats or bulk geo export — then promote the
+  same queries to API endpoints (e.g. `/v1/stats/provenance`, a tiled `/v1/geo`) and point the
+  site at them.
