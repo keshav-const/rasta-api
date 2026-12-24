@@ -528,3 +528,28 @@ Format per entry: **Decision → Alternatives → Why → Revisit when**.
   (`scripts/export_state_coverage.py` → `web/data/state-coverage.json`). States are derived by
   point-in-polygon against DataMeet's CC BY 4.0 polygons because the graph stores no state;
   if a state/region field is ever added to destinations, compute this from it instead.
+
+## ADR: "in India" means the official boundary, and the graph stays inside it — 2026-12-24
+- **Decision:** the graph covers India as drawn on the Government of India's official map.
+  - **Geocoders:** both the POI and destination geocoders reject any hit outside DataMeet's state
+    polygons, with a ~16 km offshore margin (~33 km on coasts with no foreign territory in
+    reach). This replaces a lat/lng rectangle.
+  - **Disputed areas:** J&K and Ladakh include PoK, Gilgit-Baltistan, Aksai Chin and Shaksgam.
+    Places there are kept and located. When a search is already bounded by its destination,
+    Nominatim's `countrycodes=in` is dropped, because OSM files those areas under Pakistan and
+    China.
+  - **Foreign places:** places in neighbouring countries are deactivated, not deleted
+    (`scripts/deactivate_foreign.py`, which records a reason in `attributes`).
+- **Why:**
+  - The rectangle held Lahore, Sylhet, Kathmandu, Bhutan and western Tibet. Same-name hits there
+    passed, and foreign destinations were anchored to same-name spots in India, so their places
+    showed up on the India map in the wrong state.
+  - A product about India's places has to use one boundary consistently, and the official one
+    is the boundary an Indian product is expected to show.
+- **Cost:**
+  - Point-in-polygon on every geocoder hit is pure Python but fast enough at our rate limits.
+  - The foreign-destination list is curated by hand and must be extended after each wave's dry
+    run.
+  - Tiny islets more than 16–33 km from the drawn coast are still rejected.
+- **Revisit when:** destinations get a country/state field at resolve time. Then reject
+  foreign places before they are created, instead of cleaning up afterwards.
